@@ -9,6 +9,12 @@ import Mathlib.Topology.Category.TopCat.Basic
 
 section Def1
 
+-- TODO: Naming conventions: Propositions CamelCase, rest snake_case?
+
+-- TODO: simp with "only" when not final
+
+-- TODO: where can I remove DecidableEq?
+
 -- TODO: switch order to k X
 -- 23.11.: refactor this
 --variable (X : Type*) [TopologicalSpace X] [DecidableEq X] (k : ℕ)
@@ -17,24 +23,29 @@ section Def1
 --   Λ is a finite subset of X with 0 < #Λ ≤ k
 -- expₖX
 -- exception: exp₀X := ∅ (by lecture: rather use nonsensical than constraints)
+
+-- Decisions:
+-- Use a wrapper around Finset X with constraints on the cardinality
+-- Allow k = 0 with a "nonsensical" value rather than this structure taking a
+--   propositional parameter
+-- Do not depend on any type classes here, take them as a parameter when actually used
+
 structure FiniteSubsetSpace
-    (k : ℕ) (X: Type*)
+    (k : ℕ) (X : Type*)
     --[TopologicalSpace X]
     --[DecidableEq X]
     where
   finiteSubset : Finset X
-  nonempty : k = 0 ∨ finiteSubset.Nonempty
-  maxCard : finiteSubset.card ≤ k -- TODO: Notation # ?
+  nonempty : 0 < k → finiteSubset.Nonempty
+  card_le : finiteSubset.card ≤ k -- TODO: Notation "#" ?
 
 -- TODO: Coercion?
 
+-- This doesn't seem to do anything
+instance {k : ℕ} {X: Type*} : CoeOut (FiniteSubsetSpace k X) (Finset X) where
+  coe Λ := Λ.finiteSubset
+
 #click_suggestions
-
-/-def finPowerSpace := Fin k → X
-
-instance : TopologicalSpace (finPowerSpace X k) := by
-  unfold finPowerSpace
-  infer_instance-/
 
 -- if X = ∅, then expₖ∅ = ∅ and also ∅ᵏ = ∅
 def Q
@@ -45,30 +56,27 @@ def Q
     FiniteSubsetSpace k X where
   finiteSubset := Finset.univ.image x -- {x 1, ..., x k} Finset X
   nonempty := by
-    by_cases hk : k > 0
-    · right
-      let zero : Fin k := ⟨0, hk⟩
-      use x zero
-      simp
-    · left
-      lia
-  maxCard := by
-    have := @Finset.card_image_le _ _ Finset.univ x _
-    have := Finset.card_fin k
-    lia
+    intro hk
+    simp [Fin.pos_iff_nonempty.mp hk]
+  card_le := by
+    lia [@Finset.card_image_le _ _ Finset.univ x _, Finset.card_fin k]
 
 variable {k : ℕ} {X: Type*} [DecidableEq X]
 #check (@Q k X _)
 
 -- 18.11.
 
+-- Decisions:
+-- maybe due to my lack of experience I forced the construction by using
+--  lists. It does not really look very good yet imo.
+
 -- better? (also 20.11.)
 lemma Q_surjective
     {k : ℕ} {X: Type*} [DecidableEq X] :
     Function.Surjective (@Q k X _) := by
-  by_cases hk : k > 0
+  by_cases hk : 0 < k
   · intro Λ
-    have hx : Λ.finiteSubset.Nonempty := Λ.nonempty.resolve_left (by lia)
+    have hx : Λ.finiteSubset.Nonempty := Λ.nonempty hk
     --let x₀ := hx.choose
     let x_list_short := Λ.finiteSubset.toList
     --let Λ' := x_list_short.toFinset
@@ -93,7 +101,7 @@ lemma Q_surjective
         _ = k := by
           refine Nat.sub_add_cancel ?_
           rw [h_x_ls_l]
-          exact Λ.maxCard
+          exact Λ.card_le
     let x : Fin k → X := fun i ↦ x_list.get (Fin.cast hxlk.symm i)
     use x
     have hIm : Finset.image x Finset.univ = Λ.finiteSubset := by
@@ -125,7 +133,7 @@ lemma Q_surjective
         let i' : Fin k := Fin.castLE (by
           calc Λ.finiteSubset.toList.length
             _ = Λ.finiteSubset.card := by exact Finset.length_toList Λ.finiteSubset
-            _ ≤ k := Λ.maxCard
+            _ ≤ k := Λ.card_le
           ) i
         use i'
         unfold x x_list
@@ -133,19 +141,17 @@ lemma Q_surjective
           unfold x_list_short
           exact hai
         simp
-        rw [List.getElem_append_left (by
+        rwa [List.getElem_append_left (by
           calc i'.val
             _ = i.val := by rfl
             _ < Λ.finiteSubset.toList.length := i.isLt
         )]
-        simp at this
-        assumption
     simp [Q, hIm]
   · replace hk : k = 0 := by lia
     intro y
     have hy : y.finiteSubset = ∅ := by
       rw [← Finset.card_eq_zero]
-      have := y.maxCard
+      have := y.card_le
       lia
     use fun i ↦ by
       rw [hk] at i
@@ -159,14 +165,6 @@ lemma Q_surjective
 
 -- 17.11.
 
-/-
-unfold Function.Surjective
-    intro Λ
-    obtain hk0 | h_ne := Λ.nonempty
-    · sorry
-    · sorry
--/
-
 end Def1
 
 -- TODO: name
@@ -179,7 +177,9 @@ instance topFSS
 
 section Def2
 
-def inducedMap'
+-- This is quite useless as it is just the composition with the canonical map
+
+/-def inducedMap'
     {X Y : Type*} [DecidableEq X]
     {k : ℕ}
     (f : Fin k → Y → X) :
@@ -187,17 +187,27 @@ def inducedMap'
   fun y ↦ {
     finiteSubset := Finset.univ.image (fun i ↦ f i y)
     nonempty := by
-      by_cases hk : k > 0
-      · right
-        let zero : Fin k := ⟨0, hk⟩
-        use f zero y
-        simp
-      · left
-        lia
-    maxCard := by
+      intro hk
+      simp [Fin.pos_iff_nonempty.mp hk]
+    card_le := by
       -- ?
       have := @Finset.card_image_le _ _ Finset.univ (fun i ↦ f i y) _
       have := Finset.card_fin k
+      lia
+  }-/
+
+-- This: 17.12.
+def canonicalMap
+    {X : Type*}
+    (k : ℕ) :
+    X → FiniteSubsetSpace k X :=
+  fun x ↦ {
+    finiteSubset := {x' ∈ {x} | 0 < k} -- more complicated form of {x} in case k = 0
+    nonempty := by
+      intro hk
+      simp [hk]
+    card_le := by
+      by_cases hk : 0 < k <;> simp [hk]
       lia
   }
 
@@ -209,19 +219,12 @@ def inducedMap
   fun Λ ↦ {
     finiteSubset := Λ.finiteSubset.image f
     nonempty := by
-      by_cases hk : k > 0
-      · right
-        obtain hk0 | ⟨⟨x⟩⟩ := Λ.nonempty
-        · lia
-        · use f x
-          simp
-          use x
-      · left
-        lia
-    maxCard := by
-      have := @Finset.card_image_le _ _ Λ.finiteSubset f _
-      have := Λ.maxCard
-      lia
+      intro hk
+      simpa using Λ.nonempty hk
+    card_le := by
+      transitivity Λ.finiteSubset.card
+      · exact Finset.card_image_le
+      · exact Λ.card_le
   }
 
 -- TODO: they are continuous if induced by continuous
@@ -232,6 +235,18 @@ def inducedMap
 
 #click_suggestions
 
+-- This: 17.12.
+lemma canonicalContinuous
+    {X : Type*} [DecidableEq X] [TopologicalSpace X]
+    (k : ℕ) :
+    Continuous (@canonicalMap X k) := by
+  unfold canonicalMap
+  by_cases hk : 0 < k
+  · simp [hk]
+    sorry
+  · simp [hk]
+    sorry
+
 -- TODO: Name, type
 lemma continuous_induces_continuous
     {X Y : Type*} [DecidableEq X] [DecidableEq Y]
@@ -239,8 +254,26 @@ lemma continuous_induces_continuous
     {k : ℕ} {f : X → Y}
     (hf : Continuous f) :
     Continuous (inducedMap k f) := by
+  /-
+  A more general suggestion: Look into the universal property of TopologicalSpace.coinduced.
+
+  The topology on your FiniteSubsetSpace is defined using coinduced Q. Consequently, there should be a way to express continuity of a function out of this space directly through the continuity of its composition with Q.
+
+  That is the right abstraction to use here.
+  -/
   let expf := inducedMap k f
+
+  apply continuous_coinduced_dom.mpr
   let fk : (Fin k → X) → (Fin k → Y) := fun x ↦ f ∘ x
+  have hfk : Continuous fk := by
+    exact Pi.continuous_postcomp hf
+  have hQf : Q ∘ fk = expf ∘ Q := by
+    ext x
+    simp [fk, expf, inducedMap, Q, Finset.image_comp]
+  rw [← hQf]
+  refine Continuous.comp continuous_coinduced_rng hfk
+
+  /-let fk : (Fin k → X) → (Fin k → Y) := fun x ↦ f ∘ x
   have hfk : Continuous fk := by
     exact Pi.continuous_postcomp hf
   have hQf : Q ∘ fk = expf ∘ Q := by
@@ -248,11 +281,6 @@ lemma continuous_induces_continuous
     simp [fk, expf, inducedMap, Q, Finset.image_comp]
   constructor
   intro U hU
-  have preimages_commute := by
-    calc fk ⁻¹' (Q ⁻¹' U)
-      _ = (Q ∘ fk) ⁻¹' U := by trivial
-      _ = (expf ∘ Q) ⁻¹' U := by rw [hQf]
-      _ = Q ⁻¹' (expf ⁻¹' U) := by trivial
   have : IsOpen (Q ⁻¹' U) := by
     rw [← isOpen_coinduced]
     exact hU
@@ -260,9 +288,10 @@ lemma continuous_induces_continuous
     apply IsOpen.preimage hfk
     assumption
   have h_preimQ : IsOpen (Q ⁻¹' (expf ⁻¹' U)) := by
-    rwa [← preimages_commute]
-  rwa [← isOpen_coinduced] at h_preimQ
+    rwa [← Set.preimage_comp, ← hQf, Set.preimage_comp]
+  rwa [← isOpen_coinduced] at h_preimQ-/
 
+#check continuous_coinduced_dom
 
 -- 17.11.
 
@@ -276,11 +305,11 @@ open CategoryTheory
 
 -- push 20.11.
 
-noncomputable def exp_obj (k : ℕ) (X : TopCat) [DecidableEq X] : TopCat where
+def exp_obj (k : ℕ) (X : TopCat) [DecidableEq X] : TopCat where
   carrier := FiniteSubsetSpace k X
   str := inferInstance
 
-noncomputable def exp_hom
+def exp_hom
     (k : ℕ) {X Y : Type*}
     [TopologicalSpace X] [TopologicalSpace Y]
     [DecidableEq X] [DecidableEq Y]
@@ -296,18 +325,12 @@ noncomputable def exp_functor (k : ℕ) : TopCat ⥤ TopCat where
   obj X := exp_obj k X
   map f := TopCat.ofHom (exp_hom k f.hom)
   map_id X := by
-    apply TopCat.hom_ext
     ext Λ
-    simp [exp_hom]
-    unfold inducedMap
-    simp
+    simp [exp_hom, inducedMap]
     congr
   map_comp f g := by
-    apply TopCat.hom_ext
     ext Λ
-    simp [exp_hom]
-    unfold inducedMap
-    simp [Finset.image_comp]
+    simp [exp_hom, inducedMap, Finset.image_comp]
     congr
 
 #click_suggestions
@@ -316,10 +339,8 @@ theorem fss_compact
     {X : Type*} [TopologicalSpace X] [DecidableEq X]
     {k : ℕ}
     (hX : CompactSpace X) : CompactSpace (FiniteSubsetSpace k X) := by
-  have : IsCompact ((@Q k X _) '' Set.univ) := by
-    apply IsCompact.image
-    exact isCompact_univ
-    exact continuous_coinduced_rng -- TODO: Lemma?
+  have hcompact : IsCompact ((@Q k X _) '' Set.univ) :=
+    isCompact_univ.image continuous_coinduced_rng
   have q_surjective : (@Q k X _) '' Set.univ = Set.univ := by
     apply Set.image_univ_of_surjective
     exact Q_surjective
@@ -337,7 +358,7 @@ theorem fss_compact
 
 -- 21.11.
 
-noncomputable def exp_homotopy_fun
+def exp_homotopy_fun
     {X Y : Type*}
     [TopologicalSpace X] [TopologicalSpace Y]
     [DecidableEq Y]
@@ -346,15 +367,11 @@ noncomputable def exp_homotopy_fun
     unitInterval × FiniteSubsetSpace k X → FiniteSubsetSpace k Y := fun tΛ ↦ {
     finiteSubset := tΛ.2.finiteSubset.image (H.curry tΛ.1)
     nonempty := by
-      by_cases hk : k > 0
-      · right
-        simp
-        exact tΛ.2.nonempty.resolve_left (by lia)
-      · left
-        lia
-    maxCard := by
+      intro hk
+      simpa using tΛ.2.nonempty hk
+    card_le := by
       grw [Finset.card_image_le] -- TODO: see if grw is applicable anywhere else
-      exact tΛ.2.maxCard
+      exact tΛ.2.card_le
   }
 
 -- TODO: "def" lemma? Here or anywhere?
@@ -436,16 +453,12 @@ noncomputable def exp_homotopy
         rw [Finset.mem_image] at hx1
         obtain ⟨i, ⟨hi', hi⟩⟩ := hx1
         use i, hi'
-        simp
-        rw [hi]
-        simp at hx2
-        exact hx2
+        simpa [hi] using hx2
       · intro hy
         rw [Finset.mem_image] at hy ⊢
         obtain ⟨i, ⟨hi', hi⟩⟩ := hy
         use tx.2 i
-        simp
-        exact hi
+        simpa using hi
     rw [continuous_def]
     intro U hU
     have cont_path1 : Continuous (Q ∘ Hk ∘ iso ∘ ids) := by
@@ -477,7 +490,73 @@ theorem exp_preserves_homotopy
 theorem fss_hausdorff
     {X : Type*} [TopologicalSpace X] [DecidableEq X]
     {k : ℕ}
-    (hX : T2Space X) : T2Space (FiniteSubsetSpace k X) := by
+    (hX : T2Space X) : T2Space (FiniteSubsetSpace k X) where
+      t2 := by
+        unfold Pairwise
+        intro S T hST
+
+        have s : X := sorry
+        have hs : s ∈ S.finiteSubset := sorry
+        have hs : s ∉ T.finiteSubset := sorry
+
+        have T_preimage_prop := (Set.mem_range.mp (Q_surjective T))
+        let T_tuple : (Fin k → X) := T_preimage_prop.choose
+        have hsT : s ∉ (Q T_tuple).finiteSubset := by
+          simpa [T_tuple, T_preimage_prop.choose_spec]
+
+        have UVi_prop (i : Fin k) :
+            ∃ Ui Vi,
+            IsOpen Ui ∧ IsOpen Vi ∧ s ∈ Ui ∧ (T_tuple i) ∈ Vi ∧ Disjoint Ui Vi := by
+          let ti := T_tuple i
+          have hst : s ≠ ti := by sorry
+          exact hX.t2 hst
+
+        let Ui (i : Fin k) := (UVi_prop i).choose
+        let Vi (i : Fin k) := (UVi_prop i).choose_spec.choose
+        have hUVi (i : Fin k) :
+            IsOpen (Ui i) ∧ IsOpen (Vi i) ∧ (s ∈ (Ui i)) ∧ ((T_tuple i) ∈ (Vi i)) ∧ Disjoint (Ui i) (Vi i) :=
+          (UVi_prop i).choose_spec.choose_spec
+
+        let U := ⋂ i : Fin k, Ui i
+        let V := ⋃ i : Fin k, Vi i
+        have hUV1 (i : Fin k) : IsOpen U := by
+          apply isOpen_iInter_of_finite
+          intro j
+          exact (hUVi j).1
+        have hUV2 (i : Fin k) : IsOpen V := by
+          apply isOpen_iUnion
+          intro j
+          exact (hUVi j).2.1
+        have hUV3 (i : Fin k) : s ∈ U := by
+          rw [Set.mem_iInter]
+          intro j
+          exact (hUVi j).2.2.1
+        have hUV4 (i : Fin k) : (T_tuple i) ∈ V := by
+          rw [Set.mem_iUnion]
+          use i
+          exact (hUVi i).2.2.2.1
+        have hUV5 (i : Fin k) : Disjoint U V := by
+          rw [Set.disjoint_iUnion_right]
+          intro j p hp hp'
+          rw [Set.subset_iInter_iff] at hp
+          specialize hp j
+          have h_disj := (hUVi j).2.2.2.2
+          exact h_disj hp hp'
+
+        let U_times_X_pow : Set (Fin k → X) := {x | x ⟨0, by sorry⟩ ∈ U}
+        let V_pow : Set (Fin k → X) := {x | ∀ i, x i ∈ V}
+        let QU := Q '' U_times_X_pow
+        let QV := Q '' V_pow
+        use QU, QV
+        refine ⟨?_, ?_, ?_, ?_, ?_⟩
+        · sorry
+        · sorry
+        · sorry
+        · sorry
+        · sorry
+
+
+/-have := by
   rw [t2_iff_nhds]
   intro S T
   contrapose
@@ -487,12 +566,24 @@ theorem fss_hausdorff
   have s : X := sorry
   have hs : s ∈ S.finiteSubset := sorry
   have hs : s ∉ T.finiteSubset := sorry
-  have UV (t : X) (ht : t ∈ T.finiteSubset) := by
+
+  have T_preimage_prop := (Set.mem_range.mp (Q_surjective T))
+  let T_tuple : (Fin k → X) := T_preimage_prop.choose
+  have hsT : s ∉ (Q T_tuple).finiteSubset := by
+    simpa [T_tuple, T_preimage_prop.choose_spec]
+
+  let := hX.t2
+
+  let UVi (i : Fin k) : (nhds s).sets × (nhds (T_tuple i)).sets := sorry
+
+  /-have UV' :
+  have UV : ∀ t ∈ T.finiteSubset, nhds s ⊓ nhds t = ⊥ := by
+    intro t ht
     rw [t2_iff_nhds] at hX
-    have : ¬s = t → ¬(nhds s ⊓ nhds t).NeBot := by contrapose; exact hX
-    simp at this
-    specialize this sorry
-    exact this
+    have hst : ¬s = t → ¬(nhds s ⊓ nhds t).NeBot := by contrapose; exact hX
+    simp at hst
+    specialize hst sorry
+    exact hst
   have U_f : Set X := sorry
   have V_f : Set X := sorry
   have hU : U_f ∈ nhds s := by sorry
@@ -514,7 +605,7 @@ theorem fss_hausdorff
   have : (Q x).finiteSubset ≠ (Q y).finiteSubset := by sorry
   intro hQ
   have : (Q x).finiteSubset = (Q y).finiteSubset := by congr
-  contradiction
+  contradiction-/-/
 
 def OrderedConfig (k : ℕ) (X : Type*) :=
   {f : Fin k → X // Function.Injective f}
