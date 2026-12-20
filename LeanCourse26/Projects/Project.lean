@@ -7,6 +7,9 @@ import Mathlib.Topology.Category.TopCat.Basic
 
 -- 17.11.
 
+-- stuff to try out from the lecture:
+-- - fun_prop tactic
+
 section Def1
 
 -- TODO: Naming conventions: Propositions CamelCase, rest snake_case?
@@ -26,7 +29,7 @@ section Def1
 
 -- Decisions:
 -- Use a wrapper around Finset X with constraints on the cardinality
--- Allow k = 0 with a "nonsensical" value rather than this structure taking a
+-- Allow k = 0 with a "junk value" rather than this structure taking a
 --   propositional parameter
 -- Do not depend on any type classes here, take them as a parameter when actually used
 
@@ -38,6 +41,30 @@ structure FiniteSubsetSpace
   finiteSubset : Finset X
   nonempty : 0 < k → finiteSubset.Nonempty
   card_le : finiteSubset.card ≤ k -- TODO: Notation "#" ?
+
+-- 20.12. added this lemma (TODO name, obviously)
+@[ext]
+lemma finiteSubsetSpace_eq_of_finiteSubset_eq
+    {k : ℕ} {X : Type*}
+    (Λ Λ' : FiniteSubsetSpace k X)
+    (h : Λ.finiteSubset = Λ'.finiteSubset) :
+    Λ = Λ' := by
+  cases Λ
+  cases Λ'
+  congr
+
+-- 20.12. added this lemma
+@[simp]
+lemma finiteSubsetSpace_eq_iff_finiteSubset_eq
+    {k : ℕ} {X : Type*}
+    (Λ Λ' : FiniteSubsetSpace k X) :
+    Λ = Λ' ↔ Λ.finiteSubset = Λ'.finiteSubset := by
+  constructor
+  · intro h
+    congr
+  · intro h
+    ext y
+    rw [h]
 
 -- TODO: Coercion?
 
@@ -59,10 +86,17 @@ def Q
     intro hk
     simp [Fin.pos_iff_nonempty.mp hk]
   card_le := by
-    lia [@Finset.card_image_le _ _ Finset.univ x _, Finset.card_fin k]
+    exact Finset.card_image_le.trans (by simp)
 
-variable {k : ℕ} {X: Type*} [DecidableEq X]
-#check (@Q k X _)
+
+-- 20.12. added this lemma (TODO name, obviously)
+@[simp]
+lemma Q_def
+    {k : ℕ} {X: Type*}
+    [DecidableEq X]
+    {x : Fin k → X} :
+    (Q x).finiteSubset = Finset.univ.image x := by
+  rfl
 
 -- 18.11.
 
@@ -76,6 +110,53 @@ lemma Q_surjective
     Function.Surjective (@Q k X _) := by
   by_cases hk : 0 < k
   · intro Λ
+    -- found this method which is a lot better in my opinion (20.12.)
+    -- AI suggested embeddings as a better option
+    let s : Type _ := Λ.finiteSubset
+    have s_fintype : Fintype s := Λ.finiteSubset.fintypeCoeSort
+    have h_s_card : Fintype.card s ≤ k := by
+      simpa [s] using Λ.card_le
+    have emb : s ↪ Fin k :=
+      (Fintype.equivFin s).toEmbedding.trans (Fin.castLEEmb h_s_card)
+    have hs : Nonempty s := by
+      simpa only [s, Finset.nonempty_coe_sort] using Λ.nonempty hk
+    let x₀ := hs.some
+    let x : Fin k → X := fun i ↦
+      if h : ∃ y : s, emb y = i then
+        h.choose
+      else
+        x₀
+    use x
+    ext y
+    constructor
+    · intro hy
+      simp at hy
+      obtain ⟨i, hxiy⟩ := hy
+      rw [← hxiy]
+      simp [x]
+      rw [dite_mem]
+      constructor <;> simp
+    · intro hy
+      simp
+      let ys : s := ⟨y, hy⟩
+      use emb ys
+      simp [x]
+      rfl
+
+  · replace hk : k = 0 := by lia
+    intro y
+    have hy : y.finiteSubset = ∅ := by
+      rw [← Finset.card_eq_zero]
+      have := y.card_le
+      lia
+    use fun i ↦ by
+      rw [hk] at i
+      apply Fin.pos at i
+      exfalso
+      contradiction
+    simp [hy, hk]
+
+    /-intro Λ
     have hx : Λ.finiteSubset.Nonempty := Λ.nonempty hk
     --let x₀ := hx.choose
     let x_list_short := Λ.finiteSubset.toList
@@ -90,18 +171,14 @@ lemma Q_surjective
     let x₀ := x_list_short.get ⟨0, by assumption⟩
     let x_rest := List.replicate (k - x_list_short.length) x₀
     let x_list := x_list_short ++ x_rest
+    #check Nat.add_sub_of_le
     have hxlk : x_list.length = k := by
       calc x_list.length
-        _ = x_list_short.length + x_rest.length := by
-          exact List.length_append
+        _ = x_list_short.length + x_rest.length := List.length_append
         _ = x_list_short.length + (k - x_list_short.length) := by
           unfold x_rest
           rw [List.length_replicate]
-        _ = (k - x_list_short.length) + x_list_short.length := by lia
-        _ = k := by
-          refine Nat.sub_add_cancel ?_
-          rw [h_x_ls_l]
-          exact Λ.card_le
+        _ = k := Nat.add_sub_of_le (by rw [h_x_ls_l]; exact Λ.card_le)
     let x : Fin k → X := fun i ↦ x_list.get (Fin.cast hxlk.symm i)
     use x
     have hIm : Finset.image x Finset.univ = Λ.finiteSubset := by
@@ -113,8 +190,7 @@ lemma Q_surjective
         have h1 : x i ∈ x_list := by simp [x]
         have h2 : x i ∈ x_list_short ++ x_rest := by exact h1
         have h3 : x i ∈ x_list_short := by
-          simp at h2
-          obtain hrs | hr := h2
+          obtain hrs | hr := List.mem_append.mp h2
           · assumption
           · have h21 : x i = x₀ := by
               unfold x_rest at hr
@@ -146,21 +222,7 @@ lemma Q_surjective
             _ = i.val := by rfl
             _ < Λ.finiteSubset.toList.length := i.isLt
         )]
-    simp [Q, hIm]
-  · replace hk : k = 0 := by lia
-    intro y
-    have hy : y.finiteSubset = ∅ := by
-      rw [← Finset.card_eq_zero]
-      have := y.card_le
-      lia
-    use fun i ↦ by
-      rw [hk] at i
-      apply Fin.pos at i
-      exfalso
-      contradiction
-    simp [Q]
-    congr
-    simp [hy, hk]
+    simp [Q, hIm]-/
 
 
 -- 17.11.
@@ -202,13 +264,16 @@ def canonicalMap
     (k : ℕ) :
     X → FiniteSubsetSpace k X :=
   fun x ↦ {
-    finiteSubset := {x' ∈ {x} | 0 < k} -- more complicated form of {x} in case k = 0
+    finiteSubset := if 0 < k then {x} else Finset.empty
     nonempty := by
       intro hk
       simp [hk]
     card_le := by
-      by_cases hk : 0 < k <;> simp [hk]
-      lia
+      by_cases hk : 0 < k-- <;> simp [hk]
+      · simp [hk]
+        exact Nat.one_le_of_lt hk
+      · simp [hk]
+        exact Nat.le_of_ble_eq_true rfl -- ??? (by exact?)
   }
 
 -- expₖf : expₖX → expₖY
@@ -221,11 +286,26 @@ def inducedMap
     nonempty := by
       intro hk
       simpa using Λ.nonempty hk
-    card_le := by
-      transitivity Λ.finiteSubset.card
-      · exact Finset.card_image_le
-      · exact Λ.card_le
+    card_le := Finset.card_image_le.trans Λ.card_le
   }
+
+-- 20.12. added these 2 lemmas
+@[simp]
+lemma canonicalMap_def
+    {X: Type*} {k : ℕ}
+    {x : X}
+    (hk : 0 < k) :
+    (canonicalMap k x).finiteSubset = {x} := by
+  have h_def : (canonicalMap k x).finiteSubset = if 0 < k then {x} else Finset.empty := by rfl
+  simp [h_def, hk]
+
+@[simp]
+lemma inducedMap_def
+    {X Y : Type*} [DecidableEq Y]
+    {k : ℕ} {f : X → Y}
+    {Λ : FiniteSubsetSpace k X} :
+    (inducedMap k f Λ).finiteSubset = Λ.finiteSubset.image f := by
+  rfl
 
 -- TODO: they are continuous if induced by continuous
 
@@ -240,11 +320,11 @@ lemma canonicalContinuous
     {X : Type*} [DecidableEq X] [TopologicalSpace X]
     (k : ℕ) :
     Continuous (@canonicalMap X k) := by
-  unfold canonicalMap
+  --unfold canonicalMap
   by_cases hk : 0 < k
-  · simp [hk]
+  · --simp [hk]
     sorry
-  · simp [hk]
+  · --simp [hk]
     sorry
 
 -- TODO: Name, type
@@ -255,11 +335,15 @@ lemma continuous_induces_continuous
     (hf : Continuous f) :
     Continuous (inducedMap k f) := by
   /-
+  AI feedback:
+
   A more general suggestion: Look into the universal property of TopologicalSpace.coinduced.
 
   The topology on your FiniteSubsetSpace is defined using coinduced Q. Consequently, there should be a way to express continuity of a function out of this space directly through the continuity of its composition with Q.
 
   That is the right abstraction to use here.
+
+  (implemented this suggestion here (continuous_coinduced_dom))
   -/
   let expf := inducedMap k f
 
@@ -269,9 +353,9 @@ lemma continuous_induces_continuous
     exact Pi.continuous_postcomp hf
   have hQf : Q ∘ fk = expf ∘ Q := by
     ext x
-    simp [fk, expf, inducedMap, Q, Finset.image_comp]
+    simp [expf, fk]
   rw [← hQf]
-  refine Continuous.comp continuous_coinduced_rng hfk
+  exact continuous_coinduced_rng.comp  hfk
 
   /-let fk : (Fin k → X) → (Fin k → Y) := fun x ↦ f ∘ x
   have hfk : Continuous fk := by
@@ -318,6 +402,17 @@ def exp_hom
   toFun := inducedMap k f
   continuous_toFun := continuous_induces_continuous f.continuous
 
+-- also 20.12.
+@[simp]
+lemma exp_hom_def
+    {k : ℕ} {X Y : Type*}
+    [TopologicalSpace X] [TopologicalSpace Y]
+    [DecidableEq X] [DecidableEq Y]
+    {f : C(X, Y)}
+    {Λ : FiniteSubsetSpace k X} :
+    exp_hom k f Λ = inducedMap k f Λ := by
+  rfl
+
 -- pop 20.11.
 
 open Classical in
@@ -360,7 +455,7 @@ theorem fss_compact
 
 def exp_homotopy_fun
     {X Y : Type*}
-    [TopologicalSpace X] [TopologicalSpace Y]
+    --[TopologicalSpace X] [TopologicalSpace Y]
     [DecidableEq Y]
     (k : ℕ)
     (H : unitInterval × X → Y) :
@@ -374,7 +469,16 @@ def exp_homotopy_fun
       exact tΛ.2.card_le
   }
 
--- TODO: "def" lemma? Here or anywhere?
+-- also 20.12.
+@[simp]
+lemma exp_homotopy_fun_def
+    {X Y : Type*} [DecidableEq Y]
+    {k : ℕ} {H : unitInterval × X → Y}
+    {tΛ : unitInterval × FiniteSubsetSpace k X} :
+    (exp_homotopy_fun k H tΛ).finiteSubset = tΛ.2.finiteSubset.image (H.curry tΛ.1) := by
+  rfl
+
+#click_suggestions
 
 noncomputable def exp_homotopy
     {X Y : Type*}
@@ -387,21 +491,17 @@ noncomputable def exp_homotopy
   -- TODO: the following two are the same
   map_zero_left := by
     intro Λ
-    simp [exp_hom]
-    unfold inducedMap
-    congr
-    simp [exp_homotopy_fun]
-    ext x
+    simp
+    ext
     simp
   map_one_left := by
     intro Λ
-    simp [exp_hom]
-    unfold inducedMap
-    congr
-    simp [exp_homotopy_fun]
-    ext x
+    simp
+    ext
     simp
   continuous_toFun := by
+    -- TODO: continuous_coinduced_... defines its own topology!!
+
     -- TODO: shorthands for these functions? also for the other proof
     let H' := exp_homotopy_fun k H
     let Hk : (Fin k → (unitInterval × X)) → (Fin k → Y) := fun tx ↦ H ∘ tx
@@ -409,14 +509,16 @@ noncomputable def exp_homotopy
       unfold Hk
       apply Pi.continuous_postcomp
       exact H.continuous
-    let id_times_Q : (unitInterval × (Fin k → X)) → (unitInterval × FiniteSubsetSpace k X) := fun tx ↦ (tx.1, Q (tx.2))
-    have cont_id_times_Q : Continuous id_times_Q := by
-      unfold id_times_Q
-      simp
-      constructor
-      · exact continuous_fst
-      · apply Continuous.snd'
-        exact continuous_coinduced_rng
+    let id_times_Q : (unitInterval × (Fin k → X)) → (unitInterval × FiniteSubsetSpace k X) :=
+      fun tx ↦ (tx.1, Q (tx.2))
+    --have cont_id_times_Q : Continuous id_times_Q := by
+    --  refine continuous_fst.prodMk ?_
+    --  sorry
+
+    #check Equiv.arrowProdEquivProdArrow
+    have iso' := Equiv.arrowProdEquivProdArrow (Fin k) (fun _ ↦ X) (fun _ ↦ unitInterval)
+    --#check Equiv.continuous_iff
+
     let iso : ((Fin k → unitInterval) × (Fin k → X)) → (Fin k → (unitInterval × X)) :=
       fun tx i ↦ (tx.1 i, tx.2 i)
       --fun tx ↦ Equiv.arrowProdEquivProdArrow.symm tx.1 tx.2
@@ -425,14 +527,17 @@ noncomputable def exp_homotopy
       rw [continuous_pi_iff]
       intro i
       rw [continuous_prodMk]
-      have h1 : ∀ i : Fin k, Continuous fun tx : ((Fin k → unitInterval) × (Fin k → X)) ↦ tx.1 i := by
+      have h1 : ∀ i : Fin k, Continuous fun tx :
+          ((Fin k → unitInterval) × (Fin k → X)) ↦ tx.1 i := by
         rw [← continuous_pi_iff]
         exact continuous_fst
-      have h2 : ∀ i : Fin k, Continuous fun tx : ((Fin k → unitInterval) × (Fin k → X)) ↦ tx.2 i := by
+      have h2 : ∀ i : Fin k, Continuous fun tx :
+          ((Fin k → unitInterval) × (Fin k → X)) ↦ tx.2 i := by
         rw [← continuous_pi_iff]
         exact continuous_snd
       exact ⟨h1 i, h2 i⟩
-    let ids : (unitInterval × (Fin k → X)) → ((Fin k → unitInterval) × (Fin k → X)) := fun tx ↦ (fun _ ↦ tx.1, fun i ↦ tx.2 i)
+    let ids : (unitInterval × (Fin k → X)) → ((Fin k → unitInterval) × (Fin k → X)) :=
+      fun tx ↦ (fun _ ↦ tx.1, fun i ↦ tx.2 i)
     have cont_ids : Continuous ids := by
       unfold ids
       rw [continuous_prodMk]
@@ -443,6 +548,8 @@ noncomputable def exp_homotopy
       · exact continuous_snd
     have comm_rect : H' ∘ id_times_Q = Q ∘ Hk ∘ iso ∘ ids := by
       ext tx
+      simp [Hk, iso, ids, H', id_times_Q]
+      /- all unneccessary due to the added simp and ext lemmas
       simp [Hk, iso, ids, H', id_times_Q, exp_homotopy_fun, Q]
       -- H(t)({x1,...}) = {H(t,x1),...}
       ext y
@@ -458,8 +565,8 @@ noncomputable def exp_homotopy
         rw [Finset.mem_image] at hy ⊢
         obtain ⟨i, ⟨hi', hi⟩⟩ := hy
         use tx.2 i
-        simpa using hi
-    rw [continuous_def]
+        simpa using hi-/
+    /-rw [continuous_def]
     intro U hU
     have cont_path1 : Continuous (Q ∘ Hk ∘ iso ∘ ids) := by
       rw [← continuous_coinduced_dom]
@@ -472,7 +579,46 @@ noncomputable def exp_homotopy
       rwa [← Set.preimage_comp]
     rw [← isOpen_coinduced] at this
     rw [show exp_homotopy_fun k H = H' by rfl]
-    sorry
+    sorry-/
+
+    -- want to use the following, but no proof that it is actually the coinduced topology
+    have h_top_eq :
+        (TopologicalSpace.coinduced id_times_Q inferInstance) = instTopologicalSpaceProd := by
+      ext U
+      rw [show
+          @IsOpen (↑unitInterval × FiniteSubsetSpace k X)
+              (TopologicalSpace.coinduced id_times_Q inferInstance) U =
+            IsOpen (id_times_Q ⁻¹' U)
+          by rfl,
+        isOpen_prod_iff, isOpen_prod_iff]
+      constructor
+      · intro h t Λ htΛ
+        obtain ⟨x, hx⟩ := Q_surjective Λ
+        specialize h t x (by simpa [id_times_Q, hx])
+        obtain ⟨u, v, hu, hv, htu, hxv, huv⟩ := h
+        use u, Q '' v, hu, (by sorry), htu
+        use (by simp only [Set.mem_image]; use x, hxv)
+        rw [Set.prod_subset_iff]
+        intro a ha b hb
+        obtain ⟨c, hc⟩ := Q_surjective b
+        rw [Set.prod_sub_preimage_iff] at huv
+        specialize huv a c ha (by sorry)
+        simp [id_times_Q, hc] at huv
+        assumption
+      · intro h t x htx
+        specialize h t (Q x) (by simp [id_times_Q] at htx; assumption)
+        obtain ⟨u, v, hu, hv, htu, hΛv, huv⟩ := h
+        use u, (Q ⁻¹' v), hu, (by sorry), htu, (by trivial)
+        rw [Set.prod_sub_preimage_iff]
+        intro a b ha hb
+        simp [id_times_Q]
+        rw [Set.prod_subset_iff] at huv
+        specialize huv a ha (Q b) (by sorry)
+        assumption
+    rw [← h_top_eq]
+    apply continuous_coinduced_dom.mpr
+    rw [comm_rect]
+    exact continuous_coinduced_rng.comp (cont_Hk.comp (cont_iso.comp cont_ids))
 
 
 
@@ -486,6 +632,9 @@ theorem exp_preserves_homotopy
   unfold ContinuousMap.Homotopic at f_hom_g ⊢
   obtain ⟨homotopy⟩ := f_hom_g
   exact ⟨exp_homotopy k homotopy⟩
+
+#check t2_iff_nhds
+--#check disjoint_nhds
 
 theorem fss_hausdorff
     {X : Type*} [TopologicalSpace X] [DecidableEq X]
@@ -502,8 +651,12 @@ theorem fss_hausdorff
         have T_preimage_prop := (Set.mem_range.mp (Q_surjective T))
         let T_tuple : (Fin k → X) := T_preimage_prop.choose
         have hsT : s ∉ (Q T_tuple).finiteSubset := by
-          simpa [T_tuple, T_preimage_prop.choose_spec]
-
+          --simpa [T_tuple, T_preimage_prop.choose_spec]
+          simp [T_tuple]
+          intro x hx
+          have h := T_preimage_prop.choose_spec
+          simp at h
+          sorry
         have UVi_prop (i : Fin k) :
             ∃ Ui Vi,
             IsOpen Ui ∧ IsOpen Vi ∧ s ∈ Ui ∧ (T_tuple i) ∈ Vi ∧ Disjoint Ui Vi := by
