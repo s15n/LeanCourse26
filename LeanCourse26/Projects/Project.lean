@@ -29,8 +29,7 @@ section Def1
 
 -- Decisions:
 -- Use a wrapper around Finset X with constraints on the cardinality
--- Allow k = 0 with a "junk value" rather than this structure taking a
---   propositional parameter
+-- This type is not constructable for k = 0
 -- Do not depend on any type classes here, take them as a parameter when actually used
 
 structure FiniteSubsetSpace
@@ -39,6 +38,8 @@ structure FiniteSubsetSpace
     --[DecidableEq X]
     where
   finiteSubset : Finset X
+  -- removing "0 < k →" would make k = 0 just impossible! (21.12.)
+  -- but it makes the definition of Q a lot worse
   nonempty : 0 < k → finiteSubset.Nonempty
   card_le : finiteSubset.card ≤ k -- TODO: Notation "#" ?
 
@@ -66,6 +67,35 @@ lemma finiteSubsetSpace_eq_iff_finiteSubset_eq
     ext y
     rw [h]
 
+#click_suggestions
+
+/-
+-- 21.12.
+lemma k_pos_of_finiteSubsetSpace_pos_k
+    {k : ℕ} {X : Type*}
+    (Λ : FiniteSubsetSpace k X) :
+    0 < k := by
+  by_contra hk
+  replace hk : k = 0 := by exact Nat.eq_zero_of_not_pos hk
+  let s := Λ.finiteSubset
+  have h₁ : s.Nonempty := Λ.nonempty
+  have h₂ : s.card ≤ k := Λ.card_le
+  rw [hk] at h₂
+  rw [← Finset.card_pos] at h₁
+  lia
+-/
+
+-- 23.12.
+-- not @simp because junk?
+lemma finiteSubsetSpace_eq_singleton_empty_of_k_eq_0
+    {k : ℕ} {X : Type*}
+    (hk : k = 0)
+    (Λ : FiniteSubsetSpace k X) :
+    Λ.finiteSubset = Finset.empty := by
+  have h := Λ.card_le
+  simp [hk] at h
+  exact h
+
 -- TODO: Coercion?
 
 -- This doesn't seem to do anything
@@ -83,6 +113,7 @@ def Q
     FiniteSubsetSpace k X where
   finiteSubset := Finset.univ.image x -- {x 1, ..., x k} Finset X
   nonempty := by
+    --have hk := k_pos_of_finiteSubsetSpace_pos_k
     intro hk
     simp [Fin.pos_iff_nonempty.mp hk]
   card_le := by
@@ -224,7 +255,6 @@ lemma Q_surjective
         )]
     simp [Q, hIm]-/
 
-
 -- 17.11.
 
 end Def1
@@ -236,6 +266,51 @@ instance topFSS
   TopologicalSpace.coinduced Q inferInstance
 
 #check topFSS
+
+  #click_suggestions
+
+-- 21.12.
+lemma Q_open
+    {k : ℕ} {X: Type*} [TopologicalSpace X] [DecidableEq X] :
+    IsOpenMap (@Q k X _) := by
+  --unfold IsOpenMap
+  intro U hU
+  rw [isOpen_coinduced, isOpen_pi_iff']
+  intro x hx
+
+  rw [isOpen_pi_iff'] at hU
+  simp at hx
+  obtain ⟨x', hx', hxx'⟩ := hx
+  specialize hU x' hx'
+  obtain ⟨u, hU₁, hU₂⟩ := hU
+
+  let i_perm_ex := fun i ↦ by
+    let xi := x i
+    have h₁ : xi ∈ Finset.image x Finset.univ := by simp [xi]
+    rw [← hxx'] at h₁
+    simp at h₁
+    exact h₁
+
+  use fun i ↦ u (i_perm_ex i).choose
+
+  constructor
+  · intro i
+    constructor
+    · exact hU₁ _ |>.1
+    · have h₁ := (i_perm_ex i).choose_spec
+      have h₂ := hU₁ (i_perm_ex i).choose |>.2
+      rwa [h₁] at h₂
+  · rw [Set.subset_def]
+    intro y hy
+    rw [Set.mem_univ_pi] at hy
+    simp at hy ⊢
+    use y
+    constructor
+    · rw [Set.subset_def] at hU₂
+      specialize hU₂ sorry
+      rw [Set.mem_univ_pi] at hU₂
+      sorry
+    · rfl
 
 section Def2
 
@@ -260,8 +335,7 @@ section Def2
 
 -- This: 17.12.
 def canonicalMap
-    {X : Type*}
-    (k : ℕ) :
+    (k : ℕ) (X : Type*) :
     X → FiniteSubsetSpace k X :=
   fun x ↦ {
     finiteSubset := if 0 < k then {x} else Finset.empty
@@ -295,8 +369,8 @@ lemma canonicalMap_def
     {X: Type*} {k : ℕ}
     {x : X}
     (hk : 0 < k) :
-    (canonicalMap k x).finiteSubset = {x} := by
-  have h_def : (canonicalMap k x).finiteSubset = if 0 < k then {x} else Finset.empty := by rfl
+    (canonicalMap k X x).finiteSubset = {x} := by
+  have h_def : (canonicalMap k X x).finiteSubset = if 0 < k then {x} else Finset.empty := by rfl
   simp [h_def, hk]
 
 @[simp]
@@ -319,7 +393,7 @@ lemma inducedMap_def
 lemma canonicalContinuous
     {X : Type*} [DecidableEq X] [TopologicalSpace X]
     (k : ℕ) :
-    Continuous (@canonicalMap X k) := by
+    Continuous (canonicalMap k X) := by
   --unfold canonicalMap
   by_cases hk : 0 < k
   · --simp [hk]
@@ -415,16 +489,16 @@ lemma exp_hom_def
 
 -- pop 20.11.
 
-open Classical in
+open Classical in -- needed for synthesizing "DecidableEq"
 noncomputable def exp_functor (k : ℕ) : TopCat ⥤ TopCat where
   obj X := exp_obj k X
   map f := TopCat.ofHom (exp_hom k f.hom)
   map_id X := by
-    ext Λ
+    ext Λ : 1
     simp [exp_hom, inducedMap]
     congr
   map_comp f g := by
-    ext Λ
+    ext Λ : 1
     simp [exp_hom, inducedMap, Finset.image_comp]
     congr
 
@@ -596,24 +670,32 @@ noncomputable def exp_homotopy
         obtain ⟨x, hx⟩ := Q_surjective Λ
         specialize h t x (by simpa [id_times_Q, hx])
         obtain ⟨u, v, hu, hv, htu, hxv, huv⟩ := h
-        use u, Q '' v, hu, (by sorry), htu
+        use u, Q '' v, hu, (by
+          apply Q_open
+          exact hv
+        ), htu
         use (by simp only [Set.mem_image]; use x, hxv)
         rw [Set.prod_subset_iff]
         intro a ha b hb
-        obtain ⟨c, hc⟩ := Q_surjective b
+        have hb' := hb
+        rw [Set.mem_image] at hb'
+        obtain ⟨c, hcv, hcb⟩ := hb'
         rw [Set.prod_sub_preimage_iff] at huv
-        specialize huv a c ha (by sorry)
-        simp [id_times_Q, hc] at huv
+        specialize huv a c ha hcv
+        simp [id_times_Q, hcb] at huv
         assumption
       · intro h t x htx
         specialize h t (Q x) (by simp [id_times_Q] at htx; assumption)
         obtain ⟨u, v, hu, hv, htu, hΛv, huv⟩ := h
-        use u, (Q ⁻¹' v), hu, (by sorry), htu, (by trivial)
+        use u, (Q ⁻¹' v), hu, (by
+          rw [← isOpen_coinduced]
+          exact hv
+        ), htu, (by trivial)
         rw [Set.prod_sub_preimage_iff]
         intro a b ha hb
         simp [id_times_Q]
         rw [Set.prod_subset_iff] at huv
-        specialize huv a ha (Q b) (by sorry)
+        specialize huv a ha (Q b) <| Set.mem_preimage.mp hb
         assumption
     rw [← h_top_eq]
     apply continuous_coinduced_dom.mpr
@@ -636,77 +718,178 @@ theorem exp_preserves_homotopy
 #check t2_iff_nhds
 --#check disjoint_nhds
 
+lemma lemma1
+    {X : Type*} [TopologicalSpace X] [hX : T2Space X] [DecidableEq X]
+    {k : ℕ}
+    (S T : FiniteSubsetSpace k X)
+    (Sx Tx : Fin k → X)
+    (hSx : Q Sx = S)
+    (hTx : Q Tx = T)
+    (h_ex_S : ∃ i, Sx i ∉ T.finiteSubset) :
+    ∃ u v, IsOpen u ∧ IsOpen v ∧ S ∈ u ∧ T ∈ v ∧ Disjoint u v := by
+  simp at hSx hTx
+
+  choose is his using h_ex_S
+  let s : X := Sx is
+  have hs : s ∈ S.finiteSubset := by
+    rw [← hSx]
+    simp [s]
+
+  have hsT : s ∉ T.finiteSubset := his
+  have UVi_prop : ∀ i : Fin k,
+      ∃ Ui Vi,
+      IsOpen Ui ∧ IsOpen Vi ∧ s ∈ Ui ∧ (Tx i) ∈ Vi ∧ Disjoint Ui Vi := by
+    intro i
+    let ti := Tx i
+    have hst : s ≠ ti := by
+      by_contra hst
+      rw [hst] at hsT
+      rw [← hTx, ← imp_false] at hsT
+      have hsT' : Tx i ∈ Finset.image Tx Finset.univ := by
+        rw [Finset.mem_image]
+        use i, by simp
+      exact hsT hsT'
+    exact hX.t2 hst
+
+  choose U_of V_of hU hV hsU htV hUV using UVi_prop
+
+  let U := ⋂ i : Fin k, U_of i
+  let V := ⋃ i : Fin k, V_of i
+  have hU : IsOpen U := by
+    apply isOpen_iInter_of_finite
+    intro i
+    exact hU i
+  have hV : IsOpen V := by
+    apply isOpen_iUnion
+    intro i
+    exact hV i
+  have hsU : s ∈ U := by
+    rw [Set.mem_iInter]
+    intro i
+    exact hsU i
+  have htV (i : Fin k) : (Tx i) ∈ V := by
+    rw [Set.mem_iUnion]
+    use i
+    exact htV i
+  have hUV : Disjoint U V := by
+    rw [Set.disjoint_iUnion_right]
+    intro i p hp hp'
+    rw [Set.subset_iInter_iff] at hp
+    specialize hp i
+    have h_disj := hUV i
+    exact h_disj hp hp'
+
+  let U_times_X_pow : Set (Fin k → X) := {x | x is ∈ U}
+  let V_pow : Set (Fin k → X) := {x | ∀ i, x i ∈ V}
+  let QU := Q '' U_times_X_pow
+  let QV := Q '' V_pow
+  use QU, QV
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · apply Q_open
+    rw [isOpen_pi_iff']
+    intro x hx
+    simp [U_times_X_pow] at hx
+    use fun i ↦ if i = is then U else Set.univ
+    constructor
+    · intro i
+      constructor
+      · by_cases hi : i = is
+        · simp [hi]
+          exact hU
+        · simp [hi]
+      · by_cases hi : i = is
+        · simp [hi]
+          exact hx
+        · simp [hi]
+    · rw [Set.subset_ofPred]
+      simp
+  · apply Q_open
+    rw [isOpen_pi_iff']
+    intro x hx
+    simp [V_pow] at hx
+    use fun i ↦ V
+    constructor
+    · intro i
+      exact ⟨hV, hx i⟩
+    · rw [Set.subset_ofPred]
+      simp
+  · simp [QU]
+    use Sx
+    constructor
+    · simp [U_times_X_pow]
+      exact hsU
+    · exact hSx
+  · simp [QV]
+    use Tx
+    constructor
+    · simp [V_pow]
+      exact htV
+    · exact hTx
+  · simp [QU, QV]
+    apply Set.disjoint_image_image
+    intro x hx y hy
+    simp [U_times_X_pow] at hx
+    simp [V_pow] at hy
+    intro hxy
+    simp at hxy
+    rw [Finset.ext_iff] at hxy
+    specialize hxy (x is)
+    replace hxy := hxy.mp
+    specialize hxy <| by
+      rw [Finset.mem_image]
+      use is
+      exact ⟨by simp, rfl⟩
+    rw [Finset.mem_image] at hxy
+    obtain ⟨i, _, hxy⟩ := hxy
+    rw [← hxy] at hx
+    specialize hy i
+    have h_contra := hUV
+    rw [Set.disjoint_left] at h_contra
+    specialize h_contra hx
+    contradiction
+
 theorem fss_hausdorff
     {X : Type*} [TopologicalSpace X] [DecidableEq X]
     {k : ℕ}
     (hX : T2Space X) : T2Space (FiniteSubsetSpace k X) where
       t2 := by
-        unfold Pairwise
-        intro S T hST
+        by_cases hk : 0 < k
+        · intro S T hST
 
-        have s : X := sorry
-        have hs : s ∈ S.finiteSubset := sorry
-        have hs : s ∉ T.finiteSubset := sorry
+          choose Sx hSx using Q_surjective S
+          choose Tx hTx using Q_surjective T
 
-        have T_preimage_prop := (Set.mem_range.mp (Q_surjective T))
-        let T_tuple : (Fin k → X) := T_preimage_prop.choose
-        have hsT : s ∉ (Q T_tuple).finiteSubset := by
-          --simpa [T_tuple, T_preimage_prop.choose_spec]
-          simp [T_tuple]
-          intro x hx
-          have h := T_preimage_prop.choose_spec
-          simp at h
-          sorry
-        have UVi_prop (i : Fin k) :
-            ∃ Ui Vi,
-            IsOpen Ui ∧ IsOpen Vi ∧ s ∈ Ui ∧ (T_tuple i) ∈ Vi ∧ Disjoint Ui Vi := by
-          let ti := T_tuple i
-          have hst : s ≠ ti := by sorry
-          exact hX.t2 hst
-
-        let Ui (i : Fin k) := (UVi_prop i).choose
-        let Vi (i : Fin k) := (UVi_prop i).choose_spec.choose
-        have hUVi (i : Fin k) :
-            IsOpen (Ui i) ∧ IsOpen (Vi i) ∧ (s ∈ (Ui i)) ∧ ((T_tuple i) ∈ (Vi i)) ∧ Disjoint (Ui i) (Vi i) :=
-          (UVi_prop i).choose_spec.choose_spec
-
-        let U := ⋂ i : Fin k, Ui i
-        let V := ⋃ i : Fin k, Vi i
-        have hUV1 (i : Fin k) : IsOpen U := by
-          apply isOpen_iInter_of_finite
-          intro j
-          exact (hUVi j).1
-        have hUV2 (i : Fin k) : IsOpen V := by
-          apply isOpen_iUnion
-          intro j
-          exact (hUVi j).2.1
-        have hUV3 (i : Fin k) : s ∈ U := by
-          rw [Set.mem_iInter]
-          intro j
-          exact (hUVi j).2.2.1
-        have hUV4 (i : Fin k) : (T_tuple i) ∈ V := by
-          rw [Set.mem_iUnion]
-          use i
-          exact (hUVi i).2.2.2.1
-        have hUV5 (i : Fin k) : Disjoint U V := by
-          rw [Set.disjoint_iUnion_right]
-          intro j p hp hp'
-          rw [Set.subset_iInter_iff] at hp
-          specialize hp j
-          have h_disj := (hUVi j).2.2.2.2
-          exact h_disj hp hp'
-
-        let U_times_X_pow : Set (Fin k → X) := {x | x ⟨0, by sorry⟩ ∈ U}
-        let V_pow : Set (Fin k → X) := {x | ∀ i, x i ∈ V}
-        let QU := Q '' U_times_X_pow
-        let QV := Q '' V_pow
-        use QU, QV
-        refine ⟨?_, ?_, ?_, ?_, ?_⟩
-        · sorry
-        · sorry
-        · sorry
-        · sorry
-        · sorry
+          by_cases h_ex_S : ∃ i : Fin k, Sx i ∉ T.finiteSubset
+          · exact lemma1 S T Sx Tx hSx hTx h_ex_S
+          · have h_ex_T : ∃ i : Fin k, Tx i ∉ S.finiteSubset := by
+              push Not at h_ex_S
+              by_contra! h_ex_T
+              have h₁ : Finset.image Tx Finset.univ ⊆ S.finiteSubset := by
+                rw [Finset.image_subset_iff]
+                intro i _
+                exact h_ex_T i
+              have h₂ : Finset.image Sx Finset.univ ⊆ T.finiteSubset := by
+                rw [Finset.image_subset_iff]
+                intro i _
+                exact h_ex_S i
+              simp at hSx hTx
+              rw [hTx] at h₁
+              rw [hSx] at h₂
+              have S_eq_T : S = T := by
+                simp
+                exact Finset.Subset.antisymm h₂ h₁
+              contradiction
+            have h := lemma1 T S Tx Sx hTx hSx h_ex_T
+            obtain ⟨u, v, hu, hv, hTu, hSv, huv⟩ := h
+            exact ⟨v, u, hv, hu, hSv, hTu, huv.symm⟩
+        · simp at hk
+          intro S T hST
+          have hS := finiteSubsetSpace_eq_singleton_empty_of_k_eq_0 hk S
+          have hT := finiteSubsetSpace_eq_singleton_empty_of_k_eq_0 hk T
+          have hST' : S = T := by
+            simp
+            rw [hS, hT]
+          contradiction
 
 
 /-have := by

@@ -39,7 +39,7 @@ Consider the surjective map
     (x_1,...,x_k) mapsto.long& {x_1,...,x_k}.
     $
 
-Impose on $exp_k X$ the topologie, such that #finmap is a quotient map:
+Impose on $exp_k X$ the topology, such that #finmap is a quotient map:
     $
     U subset exp_k X "open" :<==> finmap^(-1)(U) subset X^k "open."
     $
